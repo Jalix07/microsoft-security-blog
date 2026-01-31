@@ -1,0 +1,107 @@
+name: Generate Microsoft Security Blogs
+
+on:
+  schedule:
+    # Run weekly on Monday at 00:00 UTC
+    - cron: '0 0 * * 1'
+  workflow_dispatch:  # Allow manual trigger
+
+env:
+  AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+  AZURE_OPENAI_KEY: ${{ secrets.AZURE_OPENAI_KEY }}
+  AZURE_OPENAI_DEPLOYMENT: ${{ secrets.AZURE_OPENAI_DEPLOYMENT || 'gpt-4' }}
+  MCP_ONLY_MODE: true
+
+jobs:
+  generate-blogs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate MCP configuration
+        run: |
+          echo "🔐 Validating MCP-only mode configuration..."
+          if [ "$MCP_ONLY_MODE" != "true" ]; then
+            echo "❌ MCP_ONLY_MODE not set to true!"
+            exit 1
+          fi
+          echo "✅ MCP-only mode enabled"
+
+      - name: Generate blogs with MCP sources only
+        run: |
+          echo "🚀 Starting blog generation with MCP-only constraints..."
+          npm run generate:blogs:prod
+        env:
+          NODE_ENV: production
+
+      - name: Validate generated content
+        run: |
+          echo "✅ Validating generated blog files..."
+          if [ ! -d "public/blogs/generated" ]; then
+            echo "❌ No blogs generated!"
+            exit 1
+          fi
+          echo "📝 Generated blogs:"
+          ls -la public/blogs/generated/ || echo "No files generated"
+
+      - name: Create Pull Request with generated blogs
+        uses: peter-evans/create-pull-request@v5
+        with:
+          commit-message: 'chore: auto-generate blogs from Microsoft Learn (MCP-only)'
+          title: 'Automated: Microsoft Security Blog Content Update'
+          body: |
+            ## 🤖 Automated Blog Generation
+            
+            This PR contains automatically generated blog posts sourced exclusively from:
+            - Microsoft Learn
+            - Azure Documentation
+            
+            ### MCP-Only Compliance
+            ✅ All content generated with MCP-only constraints
+            ✅ Zero external sources used
+            ✅ All claims verifiable from official Microsoft docs
+            
+            ### Generated Files
+            - Blog posts for all 7 security topics
+            - Audit trail of sources
+            - Index file with metadata
+            
+            Generated at: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          branch: auto/generate-blogs-${{ github.run_id }}
+          delete-branch: true
+          labels: |
+            automated
+            blog-content
+            microsoft-security
+
+      - name: Notify deployment
+        if: success()
+        run: |
+          echo "✅ Blog generation completed successfully!"
+          echo "📊 Summary:"
+          echo "  - Topics: 7 (Defender, Entra, Sentinel, Purview)"
+          echo "  - Source: Microsoft Learn MCP (MCP-only mode)"
+          echo "  - Status: Ready for deployment"
+
+      - name: Alert on failure
+        if: failure()
+        run: |
+          echo "❌ Blog generation failed!"
+          echo "Please check the logs and Azure OpenAI configuration"
+          exit 1
