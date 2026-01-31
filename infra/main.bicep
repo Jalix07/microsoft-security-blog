@@ -1,123 +1,76 @@
+targetScope = 'subscription'
+
 param location string = 'eastus'
-param appName string = 'microsoft-security-blog'
+param projectName string = 'resume-builder'
 param environment string = 'prod'
+param resourceGroupName string = '${projectName}-${environment}-rg'
 
-// Storage Account for blog content
-resource storageAccount 'Microsoft.Storage/storageAccounts@2023-01-01' = {
-  name: '${replace(appName, '-', '')}${environment}sa'
+// Create resource group
+resource resourceGroup 'Microsoft.Resources/resourceGroups@2023-01-01' = {
+  name: resourceGroupName
   location: location
-  kind: 'StorageV2'
-  sku: {
-    name: 'Standard_LRS'
-  }
-  properties: {
-    accessTier: 'Hot'
-    supportsHttpsTrafficOnly: true
+}
+
+// App Service Plan (shared for multiple apps to optimize costs)
+module appServicePlan 'app-service-plan.bicep' = {
+  scope: resourceGroup
+  name: 'appServicePlan'
+  params: {
+    location: location
+    projectName: projectName
+    environment: environment
   }
 }
 
-// App Service Plan
-resource appServicePlan 'Microsoft.Web/serverfarms@2023-01-01' = {
-  name: '${appName}-${environment}-asp'
-  location: location
-  sku: {
-    name: 'B2'
-    capacity: 1
-  }
-  kind: 'linux'
-  properties: {
-    reserved: true
+// Storage Account
+module storage 'storage.bicep' = {
+  scope: resourceGroup
+  name: 'storage'
+  params: {
+    location: location
+    projectName: projectName
+    environment: environment
   }
 }
 
-// App Service (Next.js Blog)
-resource appService 'Microsoft.Web/sites@2023-01-01' = {
-  name: '${appName}-${environment}'
-  location: location
-  kind: 'app,linux'
-  identity: {
-    type: 'SystemAssigned'
-  }
-  properties: {
-    serverFarmId: appServicePlan.id
-    siteConfig: {
-      linuxFxVersion: 'NODE|18-lts'
-      alwaysOn: true
-      http20Enabled: true
-      minTlsVersion: '1.2'
-      appSettings: [
-        {
-          name: 'WEBSITE_RUN_FROM_PACKAGE'
-          value: '1'
-        }
-        {
-          name: 'NODE_ENV'
-          value: 'production'
-        }
-        {
-          name: 'PORT'
-          value: '3000'
-        }
-        {
-          name: 'MCP_ONLY_MODE'
-          value: 'true'
-        }
-      ]
-    }
-    httpsOnly: true
+// Monitoring
+module monitoring 'monitoring.bicep' = {
+  scope: resourceGroup
+  name: 'monitoring'
+  params: {
+    location: location
+    projectName: projectName
+    environment: environment
   }
 }
 
-// Application Insights for monitoring
-resource applicationInsights 'Microsoft.Insights/components@2020-02-02' = {
-  name: '${appName}-${environment}-ai'
-  location: location
-  kind: 'web'
-  properties: {
-    Application_Type: 'web'
-    RetentionInDays: 30
+// Key Vault
+module keyVault 'keyvault.bicep' = {
+  scope: resourceGroup
+  name: 'keyVault'
+  params: {
+    location: location
+    projectName: projectName
+    environment: environment
   }
 }
 
-// Key Vault for secrets
-resource keyVault 'Microsoft.KeyVault/vaults@2023-02-01' = {
-  name: '${replace(appName, '-', '')}${environment}'
-  location: location
-  properties: {
-    enabledForDeployment: true
-    enabledForTemplateDeployment: true
-    enabledForDiskEncryption: false
-    tenantId: subscription().tenantId
-    sku: {
-      name: 'standard'
-      family: 'A'
-    }
-    accessPolicies: [
-      {
-        tenantId: subscription().tenantId
-        objectId: appService.identity.principalId
-        permissions: {
-          secrets: [
-            'get'
-            'list'
-          ]
-        }
-      }
-    ]
-  }
-}
-
-// Key Vault secret for Azure OpenAI
-resource openaiKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-02-01' = {
-  parent: keyVault
-  name: 'AzureOpenAIKey'
-  properties: {
-    value: 'replace-with-actual-key'
+// App Service
+module appService 'app-service.bicep' = {
+  scope: resourceGroup
+  name: 'appService'
+  params: {
+    location: location
+    projectName: projectName
+    environment: environment
+    appServicePlanId: appServicePlan.outputs.appServicePlanId
+    storageAccountName: storage.outputs.storageAccountName
+    applicationInsightsInstrumentationKey: monitoring.outputs.instrumentationKey
   }
 }
 
 // Outputs
-output appServiceUrl string = 'https://${appService.properties.defaultHostName}'
-output storageAccountName string = storageAccount.name
-output keyVaultName string = keyVault.name
-output applicationInsightsInstrumentationKey string = applicationInsights.properties.InstrumentationKey
+output resourceGroupName string = resourceGroup.name
+output appServiceUrl string = appService.outputs.appServiceUrl
+output appServiceName string = appService.outputs.appServiceName
+output keyVaultUri string = keyVault.outputs.keyVaultUri
